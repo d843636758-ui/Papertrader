@@ -1,0 +1,40 @@
+services:
+  account:
+    build: ..
+    restart: unless-stopped
+    command: ["python", "-m", "papertrader", "serve", "--mode", "external", "--data-dir", "/data", "--host", "0.0.0.0", "--port", "8322"]
+    env_file: .env
+    volumes:
+      - papertrader-data:/data
+    expose:
+      - "8322"
+
+  mcp:
+    build: ..
+    restart: unless-stopped
+    command: ["python", "-m", "papertrader", "remote-mcp", "--host", "0.0.0.0", "--port", "8000"]
+    env_file: .env
+    depends_on:
+      - account
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - account
+      - mcp
+
+volumes:
+  papertrader-data:
+  caddy-data:
+  caddy-config:

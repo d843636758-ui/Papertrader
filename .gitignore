@@ -11,3 +11,4 @@ dist/
 account/
 sandbox-account/
 data/
+deploy/.env

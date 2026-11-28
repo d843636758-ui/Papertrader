@@ -77,7 +77,11 @@ class AccountService:
                 raise ValueError("Use a new account directory when changing mode or market source")
             with conn:
                 conn.execute("INSERT OR IGNORE INTO service_settings VALUES('configuration',?)", (signature,))
-                conn.execute("INSERT OR IGNORE INTO service_settings VALUES('token',?)", (secrets.token_urlsafe(32),))
+                configured_token = os.getenv("PAPERTRADER_ACCOUNT_TOKEN", "").strip()
+                if configured_token and len(configured_token) < 32:
+                    raise ValueError("PAPERTRADER_ACCOUNT_TOKEN must be at least 32 characters")
+                conn.execute("INSERT OR IGNORE INTO service_settings VALUES('token',?)",
+                             (configured_token or secrets.token_urlsafe(32),))
         except Exception:
             self.close()
             raise
@@ -306,7 +310,10 @@ class AccountService:
         return {"ok": True}
 
 
-def make_server(service, port=8322):
+def make_server(service, port=8322, host="127.0.0.1", *, allowed_hosts=None, allowed_origins=None):
+    allowed_hosts = set(allowed_hosts or ())
+    allowed_origins = set(allowed_origins or ())
+
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
             super().setup()
@@ -328,7 +335,9 @@ def make_server(service, port=8322):
 
         def _handle(self):
             path = urlparse(self.path).path
-            if self.headers.get("Host") not in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"):
+            local_hosts = {f"127.0.0.1:{self.server.server_port}",
+                           f"localhost:{self.server.server_port}"}
+            if self.headers.get("Host") not in allowed_hosts | local_hosts:
                 return self._reply(403, {"error": "Invalid host"})
             assets = {"/": ("index.html", "text/html; charset=utf-8"),
                       "/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -338,11 +347,15 @@ def make_server(service, port=8322):
             if self.command == "GET" and path in assets:
                 name, mime = assets[path]
                 return self._reply(200, files("papertrader").joinpath("web", name).read_bytes(), mime)
+            if self.command == "GET" and path == "/healthz":
+                return self._reply(200, {"ok": True})
             provided = self.headers.get("Authorization", "")
             if not hmac.compare_digest(provided, "Bearer " + service.token):
                 return self._reply(401, {"error": "Account token required"})
             origin = self.headers.get("Origin")
-            if origin and origin not in (f"http://127.0.0.1:{self.server.server_port}", f"http://localhost:{self.server.server_port}"):
+            local_origins = {f"http://127.0.0.1:{self.server.server_port}",
+                             f"http://localhost:{self.server.server_port}"}
+            if origin and origin not in allowed_origins | local_origins:
                 return self._reply(403, {"error": "Cross-origin access refused"})
             if self.command == "GET":
                 query = parse_qs(urlparse(self.path).query)
@@ -402,4 +415,4 @@ def make_server(service, port=8322):
                 LOG.exception("Account request failed")
                 self._reply(500, {"error": "Account operation failed; retry the same task"})
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return ThreadingHTTPServer((host, port), Handler)

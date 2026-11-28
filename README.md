@@ -12,6 +12,8 @@ A local A-share paper-trading environment for personal AI agents, with outcome-b
 
 [快速启动](#快速启动) · [接入自己的 Agent](#接入自己的-agent) · [技术结构](#技术结构) · [接入文档](docs/接入说明.md)
 
+> 本 Fork 额外提供 Docker/Caddy 远程部署与 Bearer 保护的 Streamable HTTP MCP，适合接入 ChatGPT。见 [远程部署说明](docs/远程部署.md)。原版本地运行方式保持不变。
+
 ## 可以观察什么
 
 - **它何时行动，又为何等待。** 从账户看板进入一笔决策，查看当时的提案、纪律检查与成交结果，沿着流水跟进一轮持仓。
