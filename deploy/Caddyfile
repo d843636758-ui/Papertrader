@@ -1,0 +1,11 @@
+{$PAPERTRADER_DOMAIN} {
+    encode zstd gzip
+
+    handle /mcp* {
+        reverse_proxy mcp:8000
+    }
+
+    handle {
+        reverse_proxy account:8322
+    }
+}

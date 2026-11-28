@@ -12,9 +12,12 @@ from .service import AccountService, ServiceError, make_server, TZ
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("serve", "mcp"), nargs="?", default="serve")
+    parser.add_argument("command", choices=("serve", "mcp", "remote-mcp"), nargs="?", default="serve")
     parser.add_argument("--data-dir", type=Path, default=Path.home() / ".papertrader")
     parser.add_argument("--port", type=int, default=8322)
+    parser.add_argument("--host", default=os.getenv("PAPERTRADER_HOST", "127.0.0.1"))
+    parser.add_argument("--public-origin", action="append", default=[],
+                        help="Allowed public origin, e.g. https://paper.example.com (repeatable)")
     parser.add_argument("--mode", choices=("external", "model", "local"), default="external")
     parser.add_argument("--csv", type=Path, help="Explicit user-supplied daily CSV")
     parser.add_argument("--sandbox", action="store_true", help="Allow historical/synthetic manual testing")
@@ -26,6 +29,9 @@ def main():
     if args.command == "mcp":
         from .mcp_server import run
         return run()
+    if args.command == "remote-mcp":
+        from .mcp_server import run_remote
+        return run_remote(host=args.host, port=args.port)
     if args.mode == "model":
         try:
             from dotenv import load_dotenv
@@ -36,7 +42,16 @@ def main():
             parser.error("Model mode needs a provider key; use external or local mode otherwise")
     service = AccountService(args.data_dir, mode=args.mode, csv_path=args.csv,
                              sandbox=args.sandbox, close_time=args.close_time, character=args.persona)
-    server = make_server(service, args.port)
+    origins = args.public_origin or [x.strip() for x in os.getenv(
+        "PAPERTRADER_PUBLIC_ORIGINS", "").split(",") if x.strip()]
+    hosts = []
+    for origin in origins:
+        from urllib.parse import urlparse
+        parsed = urlparse(origin)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.path not in ("", "/"):
+            parser.error("--public-origin must be an http(s) origin without a path")
+        hosts.append(parsed.netloc)
+    server = make_server(service, args.port, args.host, allowed_hosts=hosts, allowed_origins=origins)
     stopped = threading.Event()
 
     def worker():

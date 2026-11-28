@@ -9,8 +9,12 @@ from urllib.request import Request, urlopen
 def request(path, data=None):
     base = os.getenv("PAPERTRADER_URL", "http://127.0.0.1:8322").rstrip("/")
     parsed = urlparse(base)
-    if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost") or parsed.username or parsed.path:
-        raise ValueError("MCP adapter connects to a local HTTP account service")
+    local = parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost")
+    remote_allowed = os.getenv("PAPERTRADER_ALLOW_REMOTE_ACCOUNT", "").lower() in ("1", "true", "yes")
+    secure_remote = parsed.scheme == "https" and not parsed.username and parsed.path in ("", "/")
+    explicit_container = remote_allowed and parsed.scheme == "http" and not parsed.username and parsed.path in ("", "/")
+    if not (local or secure_remote or explicit_container):
+        raise ValueError("Use localhost, HTTPS, or explicitly allow an internal HTTP account URL")
     token = os.getenv("PAPERTRADER_TOKEN", "")
     if not token:
         raise ValueError("Set PAPERTRADER_TOKEN from the account service startup output")
@@ -76,3 +80,38 @@ def create_server():
 
 def run():
     create_server().run(transport="stdio")
+
+
+def _bearer_authorized(headers, token):
+    import hmac
+    return bool(token) and hmac.compare_digest(headers.get("authorization", ""), "Bearer " + token)
+
+
+def create_remote_app():
+    """Create a bearer-protected Streamable HTTP MCP ASGI application."""
+    token = os.getenv("PAPERTRADER_MCP_TOKEN", os.getenv("PAPERTRADER_TOKEN", "")).strip()
+    if len(token) < 32:
+        raise ValueError("Set PAPERTRADER_MCP_TOKEN to at least 32 characters")
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import JSONResponse
+
+    app = create_server().streamable_http_app()
+
+    class BearerAuthMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            if not _bearer_authorized(request.headers, token):
+                return JSONResponse({"error": "Bearer token required"}, status_code=401,
+                                    headers={"WWW-Authenticate": "Bearer"})
+            return await call_next(request)
+
+    app.add_middleware(BearerAuthMiddleware)
+    return app
+
+
+def run_remote(host="127.0.0.1", port=8000):
+    try:
+        import uvicorn
+    except ImportError:
+        raise SystemExit("Install the optional MCP extra with Python 3.11+: pip install '.[mcp]'")
+    uvicorn.run(create_remote_app(), host=host, port=port, proxy_headers=True,
+                forwarded_allow_ips=os.getenv("PAPERTRADER_FORWARDED_ALLOW_IPS", "127.0.0.1"))
